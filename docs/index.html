@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#A8BA93">
+  <title>DumbHabit</title>
+  <style>
+    :root { --bg: #A8BA93; --ink: #1F2A1D; --muted: #4F5F49; }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) { --bg: #1C2119; --ink: #A8BA93; --muted: #7E8F71; }
+    }
+    :root[data-theme="dark"] { --bg: #1C2119; --ink: #A8BA93; --muted: #7E8F71; }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 15px; line-height: 1.4;
+    }
+    .wrap { max-width: 520px; margin: 0 auto; padding: 16px 16px 110px; }
+    h1 { font-size: 22px; margin: 8px 0 16px; }
+    .row { display: flex; align-items: center; gap: 12px; }
+    .grow { flex: 1; min-width: 0; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .label {
+      font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 10px;
+    }
+    .box { border: 2px solid var(--ink); padding: 14px; margin-bottom: 14px; }
+    .dash { border-bottom: 2px dotted var(--ink); margin: 10px 0 14px; }
+    .tag {
+      display: inline-block; background: var(--ink); color: var(--bg);
+      padding: 6px 12px; font-weight: 700; margin-top: 8px;
+    }
+    .item { margin-bottom: 12px; }
+    .item:last-child { margin-bottom: 0; }
+    .clickable { cursor: pointer; }
+    .done { text-decoration: line-through; color: var(--muted); }
+
+    button {
+      font: inherit; background: var(--bg); color: var(--ink);
+      border: 2px solid var(--ink); padding: 10px 14px;
+      text-transform: uppercase; letter-spacing: 2px; font-weight: 700;
+      cursor: pointer;
+    }
+    button.filled { background: var(--ink); color: var(--bg); }
+    button.on { background: var(--ink); color: var(--bg); }
+    button:disabled { opacity: .4; cursor: default; }
+
+    input[type="text"] {
+      font: inherit; background: var(--bg); color: var(--ink);
+      border: 2px solid var(--ink); padding: 10px; width: 100%;
+    }
+    input[type="text"]::placeholder { color: var(--muted); }
+
+    .check {
+      width: 24px; height: 24px; border: 2px solid var(--ink); flex: none;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; font-weight: 700;
+    }
+    .check.on::after { content: "✓"; }
+
+    .days { display: flex; gap: 6px; }
+    .days button { flex: 1; padding: 10px 0; }
+
+    .clock {
+      background: var(--ink); color: var(--bg); text-align: center;
+      font-size: 64px; font-weight: 700; padding: 26px 0; margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .segments { display: flex; gap: 4px; margin-bottom: 14px; }
+    .segments div { flex: 1; height: 10px; border: 1px solid var(--ink); }
+
+    .nav {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      background: var(--bg); border-top: 2px solid var(--ink);
+      display: flex; justify-content: space-around; padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    }
+    .nav button {
+      border: none; background: none; padding: 6px 4px;
+      font-size: 11px; letter-spacing: 1px;
+    }
+    .nav button.on { text-decoration: underline; text-decoration-thickness: 4px; }
+
+    .stats { display: flex; justify-content: space-around; text-align: center; }
+    .stats b { font-size: 20px; }
+  </style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+
+<nav class="nav">
+  <button data-a="nav" data-to="home">Accueil</button>
+  <button data-a="nav" data-to="habits">Habitudes</button>
+  <button data-a="nav" data-to="routines">Routines</button>
+  <button data-a="nav" data-to="settings">Réglages</button>
+</nav>
+
+<script>
+(() => {
+  // ---- Données -----------------------------------------------------------
+  // Tout est stocké dans le navigateur (localStorage). Plus tard : synchronisation avec un compte.
+  const KEY = "dumbhabit.web.v1";
+  const DAYS = ["L", "M", "M", "J", "V", "S", "D"];
+  const EVERY_DAY = 127;
+
+  const EMPTY = {
+    nextId: 1,
+    habits: [],          // { id, name, daysMask }
+    habitLogs: {},       // { "2026-11-26": [habitId, ...] }
+    routines: [],        // { id, name, daysMask, steps: [{ name, dur }] }   dur = secondes ou null
+    routineLogs: {},     // { "2026-11-26": [routineId, ...] }
+    settings: { theme: "auto" },
+  };
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) return { ...structuredClone(EMPTY), ...JSON.parse(raw) };
+    } catch (e) { /* stockage indisponible : on repart de zéro */ }
+    return structuredClone(EMPTY);
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* stockage plein ou bloqué */ }
+  }
+
+  let S = load();
+
+  // ---- Utilitaires -------------------------------------------------------
+  const $ = (sel) => document.querySelector(sel);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const today = () => iso(new Date());
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const isActive = (mask, d = new Date()) => (mask >> ((d.getDay() + 6) % 7)) & 1;
+  const describeDays = (mask) => mask === EVERY_DAY ? "Tous les jours"
+    : mask === 0 ? "Aucun jour" : DAYS.filter((_, i) => (mask >> i) & 1).join(" ");
+  const fmt = (sec) => `${p2(Math.floor(sec / 60))}:${p2(Math.floor(sec % 60))}`;
+  const dateLabel = () => new Date().toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }).toUpperCase();
+
+  // ---- État de l'interface -----------------------------------------------
+  let view = { name: "home" };
+  let draft = null;      // habitude ou routine en cours d'édition
+  let run = null;        // routine en cours
+  let tick = null;
+
+  // ---- Actions sur les données -------------------------------------------
+  function toggleHabit(id) {
+    const t = today();
+    const list = S.habitLogs[t] || [];
+    S.habitLogs[t] = list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+    save();
+  }
+
+  function startRun(routineId) {
+    const r = S.routines.find((x) => x.id === routineId);
+    if (!r || !r.steps.length) return;
+    run = { rid: r.id, name: r.name, steps: r.steps.map((s) => ({ ...s })), index: 0, startedAt: Date.now(), results: [] };
+    clearInterval(tick);
+    tick = setInterval(updateClock, 250);
+    view = { name: "run" };
+  }
+
+  function stepDone(skipped) {
+    if (!run || run.index >= run.steps.length) return;
+    const s = run.steps[run.index];
+    const sec = Math.round((Date.now() - run.startedAt) / 1000);
+    run.results.push({ name: s.name, skipped, sec });
+    run.index++;
+    run.startedAt = Date.now();
+    if (run.index >= run.steps.length) {
+      const t = today();
+      const list = S.routineLogs[t] || [];
+      if (!list.includes(run.rid)) S.routineLogs[t] = [...list, run.rid];
+      save();
+      clearInterval(tick);
+      view = { name: "runDone" };
+    }
+  }
+
+  function endRun() {
+    clearInterval(tick);
+    run = null;
+    view = { name: "home" };
+  }
+
+  // ---- Vues --------------------------------------------------------------
+  function vHome() {
+    const t = today();
+    const hs = S.habits.filter((h) => isActive(h.daysMask));
+    const rs = S.routines.filter((r) => isActive(r.daysMask));
+    const hd = S.habitLogs[t] || [];
+    const rd = S.routineLogs[t] || [];
+    return `
+      <div class="tag">${dateLabel()}</div>
+      <div class="dash"></div>
+      <div class="box stats">
+        <div><div class="label">Habitudes</div><b>${hs.filter((h) => hd.includes(h.id)).length}/${hs.length}</b></div>
+        <div><div class="label">Routines</div><b>${rs.filter((r) => rd.includes(r.id)).length}/${rs.length}</b></div>
+      </div>
+      <div class="box">
+        <div class="label">Aujourd'hui</div>
+        ${rs.length ? rs.map((r) => `
+          <div class="row item">
+            <div class="grow"><b>${esc(r.name)}</b><div class="muted">${r.steps.length} étapes</div></div>
+            ${rd.includes(r.id)
+              ? "<b>FAIT</b>"
+              : `<button class="filled" data-a="routineStart" data-id="${r.id}">Lancer</button>`}
+          </div>`).join("")
+          : `<div class="muted">Aucune routine prévue aujourd'hui.</div>`}
+      </div>
+      <div class="box">
+        <div class="label">Habitudes</div>
+        ${hs.length ? hs.map((h) => `
+          <div class="row item">
+            <div class="check ${hd.includes(h.id) ? "on" : ""}" data-a="check" data-id="${h.id}"></div>
+            <span class="grow ${hd.includes(h.id) ? "done" : ""}">${esc(h.name)}</span>
+          </div>`).join("")
+          : `<div class="muted">Aucune habitude aujourd'hui.</div>`}
+      </div>`;
+  }
+
+  function vHabits() {
+    return `
+      <div class="row"><h1 class="grow">Habitudes</h1><button data-a="habitNew">Ajouter</button></div>
+      <div class="box">
+        ${S.habits.length ? S.habits.map((h) => `
+          <div class="item clickable" data-a="habitEdit" data-id="${h.id}">
+            <b>${esc(h.name)}</b>
+            <div class="muted">${describeDays(h.daysMask)}</div>
+          </div>`).join("")
+          : `<div class="muted">Ajoute une habitude à suivre chaque jour.</div>`}
+      </div>`;
+  }
+
+  function vHabitEdit() {
+    return `
+      <div class="row"><button data-a="nav" data-to="habits">&lt;</button><h1 class="grow">${draft.id ? "Modifier" : "Nouvelle habitude"}</h1></div>
+      <div class="box">
+        <div class="label">Nom</div>
+        <input type="text" data-f="name" value="${esc(draft.name)}" placeholder="ex. Lire 10 pages">
+        <div class="label" style="margin-top:14px">Jours</div>
+        ${days(draft.daysMask)}
+      </div>
+      <div class="row">
+        <button class="filled grow" data-a="habitSave" ${!draft.name.trim() || !draft.daysMask ? "disabled" : ""}>Enregistrer</button>
+        <button class="grow" data-a="nav" data-to="habits">Annuler</button>
+      </div>
+      ${draft.id ? `<div style="margin-top:14px"><button data-a="habitDel" data-id="${draft.id}">Supprimer</button></div>` : ""}`;
+  }
+
+  function vRoutines() {
+    return `
+      <div class="row"><h1 class="grow">Routines</h1><button data-a="routineNew">Ajouter</button></div>
+      <div class="box">
+        ${S.routines.length ? S.routines.map((r) => `
+          <div class="row item">
+            <div class="grow clickable" data-a="routineEdit" data-id="${r.id}">
+              <b>${esc(r.name)}</b>
+              <div class="muted">${describeDays(r.daysMask)} · ${r.steps.length} étapes</div>
+            </div>
+            <button class="filled" data-a="routineStart" data-id="${r.id}">Lancer</button>
+          </div>`).join("")
+          : `<div class="muted">Crée ta première routine : une suite d'étapes, chacune avec son chrono.</div>`}
+      </div>`;
+  }
+
+  function vRoutineEdit() {
+    return `
+      <div class="row"><button data-a="nav" data-to="routines">&lt;</button><h1 class="grow">${draft.id ? "Modifier" : "Nouvelle routine"}</h1></div>
+      <div class="box">
+        <div class="label">Nom</div>
+        <input type="text" data-f="name" value="${esc(draft.name)}" placeholder="ex. Lever">
+        <div class="label" style="margin-top:14px">Jours</div>
+        ${days(draft.daysMask)}
+      </div>
+      <div class="box">
+        <div class="label">Étapes dans l'ordre</div>
+        ${draft.steps.map((s, i) => `
+          <div class="item">
+            <div class="row">
+              <span class="muted">${p2(i + 1)}</span>
+              <input type="text" data-f="step" data-i="${i}" value="${esc(s.name)}" placeholder="ex. Se brosser les dents">
+              <button data-a="stepDel" data-i="${i}">×</button>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <button data-a="durMinus" data-i="${i}">−</button>
+              <span style="min-width:96px;text-align:center">${s.dur == null ? "Libre" : fmt(s.dur)}</span>
+              <button data-a="durPlus" data-i="${i}">+</button>
+              <span class="grow"></span>
+              <button data-a="stepUp" data-i="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+              <button data-a="stepDown" data-i="${i}" ${i === draft.steps.length - 1 ? "disabled" : ""}>↓</button>
+            </div>
+          </div>`).join("")}
+        <button style="width:100%;margin-top:6px" data-a="stepAdd">+ Étape</button>
+      </div>
+      <div class="row">
+        <button class="filled grow" data-a="routineSave" ${!draft.name.trim() || !draft.daysMask || !draft.steps.some((s) => s.name.trim()) ? "disabled" : ""}>Enregistrer</button>
+        <button class="grow" data-a="nav" data-to="routines">Annuler</button>
+      </div>
+      ${draft.id ? `<div style="margin-top:14px"><button data-a="routineDel" data-id="${draft.id}">Supprimer la routine</button></div>` : ""}`;
+  }
+
+  function vRun() {
+    const s = run.steps[run.index];
+    return `
+      <div class="label">${esc(run.name)} · étape ${run.index + 1}/${run.steps.length}</div>
+      <div class="segments">${run.steps.map((_, i) =>
+        `<div style="background:${i < run.index ? "var(--ink)" : i === run.index ? "var(--muted)" : "transparent"}"></div>`).join("")}</div>
+      <h1>${esc(s.name)}</h1>
+      <div class="clock" id="clock">--:--</div>
+      <div class="muted" id="clockLabel" style="text-align:center;margin-bottom:14px">${s.dur != null ? "Minuteur" : "Chronomètre"}</div>
+      <div class="row" style="margin-bottom:14px">
+        <button class="filled grow" data-a="validate">Valider</button>
+        <button class="grow" data-a="skip">Passer</button>
+      </div>
+      ${run.steps.length > run.index + 1 ? `
+        <div class="box">
+          <div class="label">À suivre</div>
+          ${run.steps.slice(run.index + 1).map((x) => `
+            <div class="item">· ${esc(x.name)}${x.dur != null ? ` <span class="muted">${fmt(x.dur)}</span>` : ""}</div>`).join("")}
+        </div>` : ""}
+      <button data-a="endRun">Quitter la routine</button>`;
+  }
+
+  function vRunDone() {
+    return `
+      <h1>Routine terminée</h1>
+      <div class="box">
+        <div class="label">${esc(run.name)}</div>
+        ${run.results.map((r, i) => `
+          <div class="row item">
+            <span class="grow">${esc(r.name)}</span>
+            <span class="muted">${r.skipped ? "PASSÉE" : "FAIT"}</span>
+            <b>${fmt(r.sec)}</b>
+          </div>`).join("")}
+      </div>
+      <button class="filled" data-a="endRun" style="width:100%">Terminer</button>`;
+  }
+
+  function vSettings() {
+    const t = S.settings.theme;
+    return `
+      <h1>Réglages</h1>
+      <div class="box">
+        <div class="label">Couleurs</div>
+        <div class="days">
+          <button class="${t === "light" ? "on" : ""}" data-a="theme" data-v="light">Clair</button>
+          <button class="${t === "dark" ? "on" : ""}" data-a="theme" data-v="dark">Sombre</button>
+          <button class="${t === "auto" ? "on" : ""}" data-a="theme" data-v="auto">Auto</button>
+        </div>
+      </div>
+      <div class="box">
+        <div class="label">Données</div>
+        <p class="muted" style="margin:0">Tes habitudes et routines sont enregistrées dans ce navigateur. Elles ne sont envoyées nulle part.</p>
+      </div>
+      <p class="muted"><a href="privacy.html" style="color:var(--ink)">Politique de confidentialité</a></p>`;
+  }
+
+  function days(mask) {
+    return `<div class="days">${DAYS.map((d, i) =>
+      `<button class="${(mask >> i) & 1 ? "on" : ""}" data-a="toggleDay" data-i="${i}">${d}</button>`).join("")}</div>`;
+  }
+
+  // ---- Rendu -------------------------------------------------------------
+  const VIEWS = {
+    home: vHome, habits: vHabits, habitEdit: vHabitEdit,
+    routines: vRoutines, routineEdit: vRoutineEdit,
+    run: vRun, runDone: vRunDone, settings: vSettings,
+  };
+
+  const MAIN_TAB = { home: "home", habits: "habits", habitEdit: "habits",
+    routines: "routines", routineEdit: "routines", run: "routines", runDone: "routines", settings: "settings" };
+
+  function render() {
+    $("#app").innerHTML = VIEWS[view.name]();
+    document.querySelectorAll(".nav button").forEach((b) =>
+      b.classList.toggle("on", b.dataset.to === MAIN_TAB[view.name]));
+    updateClock();
+  }
+
+  // Chrono : met à jour seulement l'affichage, sans redessiner la page.
+  function updateClock() {
+    const el = $("#clock");
+    if (!run || !el) return;
+    const s = run.steps[run.index];
+    if (!s) return;
+    const elapsed = (Date.now() - run.startedAt) / 1000;
+    const label = $("#clockLabel");
+    if (s.dur != null) {
+      const rem = s.dur - elapsed;
+      el.textContent = (rem < 0 ? "-" : "") + fmt(Math.abs(rem));
+      label.textContent = rem < 0 ? "Temps dépassé" : "Minuteur";
+    } else {
+      el.textContent = fmt(elapsed);
+    }
+  }
+
+  function applyTheme() {
+    const t = S.settings.theme;
+    document.documentElement.dataset.theme = t === "auto" ? "" : t;
+  }
+
+  // ---- Événements --------------------------------------------------------
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-a]");
+    if (!el || el.disabled) return;
+    act(el.dataset.a, el);
+    render();
+  });
+
+  // Saisie : on met à jour le brouillon sans redessiner (évite de perdre le curseur).
+  document.addEventListener("input", (e) => {
+    const f = e.target.dataset.f;
+    if (!f || !draft) return;
+    if (f === "name") draft.name = e.target.value;
+    if (f === "step") draft.steps[Number(e.target.dataset.i)].name = e.target.value;
+    // Recalcule seulement l'état du bouton Enregistrer.
+    const save = document.querySelector('[data-a="habitSave"], [data-a="routineSave"]');
+    if (save) save.disabled = view.name === "habitEdit"
+      ? !draft.name.trim() || !draft.daysMask
+      : !draft.name.trim() || !draft.daysMask || !draft.steps.some((s) => s.name.trim());
+  });
+
+  function act(a, el) {
+    const id = el.dataset.id ? Number(el.dataset.id) : null;
+    const i = el.dataset.i !== undefined ? Number(el.dataset.i) : null;
+
+    switch (a) {
+      case "nav":
+        view = { name: el.dataset.to };
+        break;
+
+      case "check":
+        toggleHabit(id);
+        break;
+
+      case "habitNew":
+        draft = { id: null, name: "", daysMask: EVERY_DAY };
+        view = { name: "habitEdit" };
+        break;
+
+      case "habitEdit":
+        draft = { ...S.habits.find((h) => h.id === id) };
+        view = { name: "habitEdit" };
+        break;
+
+      case "habitSave": {
+        const data = { name: draft.name.trim(), daysMask: draft.daysMask };
+        if (draft.id) {
+          Object.assign(S.habits.find((h) => h.id === draft.id), data);
+        } else {
+          S.habits.push({ id: S.nextId++, ...data });
+        }
+        save();
+        view = { name: "habits" };
+        break;
+      }
+
+      case "habitDel":
+        S.habits = S.habits.filter((h) => h.id !== id);
+        save();
+        view = { name: "habits" };
+        break;
+
+      case "routineNew":
+        draft = { id: null, name: "", daysMask: EVERY_DAY, steps: [] };
+        view = { name: "routineEdit" };
+        break;
+
+      case "routineEdit":
+        draft = structuredClone(S.routines.find((r) => r.id === id));
+        view = { name: "routineEdit" };
+        break;
+
+      case "routineSave": {
+        const steps = draft.steps.filter((s) => s.name.trim()).map((s) => ({ name: s.name.trim(), dur: s.dur }));
+        const data = { name: draft.name.trim(), daysMask: draft.daysMask, steps };
+        if (draft.id) {
+          Object.assign(S.routines.find((r) => r.id === draft.id), data);
+        } else {
+          S.routines.push({ id: S.nextId++, ...data });
+        }
+        save();
+        view = { name: "routines" };
+        break;
+      }
+
+      case "routineDel":
+        S.routines = S.routines.filter((r) => r.id !== id);
+        save();
+        view = { name: "routines" };
+        break;
+
+      case "routineStart":
+        startRun(id);
+        break;
+
+      case "toggleDay":
+        draft.daysMask ^= 1 << i;
+        break;
+
+      case "stepAdd":
+        draft.steps.push({ name: "", dur: null });
+        break;
+
+      case "stepDel":
+        draft.steps.splice(i, 1);
+        break;
+
+      case "stepUp":
+        [draft.steps[i - 1], draft.steps[i]] = [draft.steps[i], draft.steps[i - 1]];
+        break;
+
+      case "stepDown":
+        [draft.steps[i + 1], draft.steps[i]] = [draft.steps[i], draft.steps[i + 1]];
+        break;
+
+      case "durMinus": {
+        const d = draft.steps[i].dur;
+        draft.steps[i].dur = d == null || d <= 15 ? null : d - 15;
+        break;
+      }
+
+      case "durPlus": {
+        const d = draft.steps[i].dur;
+        draft.steps[i].dur = Math.min((d ?? 0) + 15, 3600);
+        break;
+      }
+
+      case "validate":
+        stepDone(false);
+        break;
+
+      case "skip":
+        stepDone(true);
+        break;
+
+      case "endRun":
+        endRun();
+        break;
+
+      case "theme":
+        S.settings.theme = el.dataset.v;
+        save();
+        applyTheme();
+        break;
+    }
+  }
+
+  applyTheme();
+  render();
+})();
+</script>
+</body>
+</html>
