@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "DumbHabit",
+    "slug": "dumbhabit",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "android": { "package": "com.len12.dumbhabit" },
+    "ios": { "bundleIdentifier": "com.len12.dumbhabit" }
+  }
+}
