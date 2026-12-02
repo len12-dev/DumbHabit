@@ -224,7 +224,9 @@ object PomodoroEngine {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShortCriticalText(formatSeconds(leftSec))
-            .setRequestPromotedOngoing(nm.canPostPromotedNotifications())
+            .addExtras(Bundle().apply {
+                putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, nm.canPostPromotedNotifications())
+            })
 
         if (s.running) {
             builder

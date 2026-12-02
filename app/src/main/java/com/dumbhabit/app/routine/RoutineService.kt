@@ -81,7 +81,6 @@ class RoutineService : Service() {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
 
-        val step = state?.currentStep
         if (state == null || step == null) {
             return builder
                 .setContentTitle("Routine")
@@ -133,7 +132,9 @@ class RoutineService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShortCriticalText("${state.index + 1}/$total")
-            .setRequestPromotedOngoing(nm.canPostPromotedNotifications())
+            .addExtras(Bundle().apply {
+                putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, nm.canPostPromotedNotifications())
+            })
 
         if (next != null) {
             val nextDuration = next.durationSeconds?.let { " · ${formatSeconds(it.toLong())}" } ?: ""
