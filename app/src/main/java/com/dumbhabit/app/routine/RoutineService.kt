@@ -8,12 +8,17 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.dumbhabit.app.R
+import com.dumbhabit.app.data.RoutineStep
+import com.dumbhabit.app.data.formatSeconds
 import com.dumbhabit.app.reminders.Reminders
 import com.dumbhabit.app.ui.MainActivity
 
@@ -63,6 +68,11 @@ class RoutineService : Service() {
     }
 
     private fun buildNotification(state: RunState?): Notification {
+        val step = state?.currentStep
+        if (state != null && step != null && Build.VERSION.SDK_INT >= 36) {
+            return buildLive36(state, step)
+        }
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(openApp())
@@ -102,6 +112,52 @@ class RoutineService : Service() {
         builder
             .addAction(0, "Valider", servicePending(ACTION_VALIDATE, 1))
             .addAction(0, "Passer", servicePending(ACTION_SKIP, 2))
+        return builder.build()
+    }
+
+    /**
+     * Notification en direct, API 36 : classes officielles du framework.
+     * Une segment par étape, prochaine étape en sous-titre, texte court dans la barre d'état.
+     */
+    @RequiresApi(36)
+    private fun buildLive36(state: RunState, step: RoutineStep): Notification {
+        val total = state.steps.size
+        val next = state.steps.getOrNull(state.index + 1)
+        val nm = getSystemService(NotificationManager::class.java)
+
+        val builder = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("${state.routineName} · ${state.index + 1}/$total")
+            .setContentText(step.name)
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShortCriticalText("${state.index + 1}/$total")
+            .setRequestPromotedOngoing(nm.canPostPromotedNotifications())
+
+        if (next != null) {
+            val nextDuration = next.durationSeconds?.let { " · ${formatSeconds(it.toLong())}" } ?: ""
+            builder.setSubText("Ensuite : ${next.name}$nextDuration")
+        }
+
+        builder.setUsesChronometer(true)
+        val duration = step.durationSeconds
+        if (duration != null) {
+            builder.setWhen(state.stepStartedAt + duration * 1000L).setChronometerCountDown(true)
+        } else {
+            builder.setWhen(state.stepStartedAt).setChronometerCountDown(false)
+        }
+
+        builder.setStyle(
+            Notification.ProgressStyle()
+                .setProgressSegments(state.steps.map { Notification.ProgressStyle.Segment(1) })
+                .setProgress(state.index)
+        )
+
+        val icon = Icon.createWithResource(this, R.drawable.ic_notification)
+        builder
+            .addAction(Notification.Action.Builder(icon, "Valider", servicePending(ACTION_VALIDATE, 1)).build())
+            .addAction(Notification.Action.Builder(icon, "Passer", servicePending(ACTION_SKIP, 2)).build())
         return builder.build()
     }
 

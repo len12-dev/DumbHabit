@@ -8,7 +8,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.app.Notification
+import android.os.Build
 import android.os.Bundle
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.dumbhabit.app.R
@@ -191,7 +194,50 @@ object PomodoroEngine {
             putString(EXTRA_SHORT_CRITICAL_TEXT, shortText)
         })
 
-        manager.notify(LIVE_ID, builder.build())
+        if (Build.VERSION.SDK_INT >= 36) {
+            manager.notify(LIVE_ID, buildLive36(ctx, s))
+        } else {
+            manager.notify(LIVE_ID, builder.build())
+        }
+    }
+
+    /** Notification en direct, API 36 : texte court et statut officiel, sans extras devinés. */
+    @RequiresApi(36)
+    private fun buildLive36(ctx: Context, s: PomodoroState): Notification {
+        val open = PendingIntent.getActivity(
+            ctx,
+            0,
+            Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val leftSec = if (s.running) {
+            ((s.endAt - System.currentTimeMillis()) + 999L).coerceAtLeast(0L) / 1000L
+        } else {
+            (s.remainingMs + 999L) / 1000L
+        }
+
+        val builder = Notification.Builder(ctx, LIVE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (s.phase == Phase.WORK) "Pomodoro · Travail" else "Pomodoro · Pause")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShortCriticalText(formatSeconds(leftSec))
+            .setRequestPromotedOngoing(nm.canPostPromotedNotifications())
+
+        if (s.running) {
+            builder
+                .setContentText("Cycles terminés : ${s.completedWork}")
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setWhen(s.endAt)
+        } else {
+            builder
+                .setContentText("En pause · ${formatSeconds(leftSec)}")
+                .setShowWhen(false)
+        }
+        return builder.build()
     }
 
     private fun alarmManager(ctx: Context): AlarmManager =
